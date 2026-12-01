@@ -5,4 +5,3 @@ build/
 .tollgate/approvals/
 .venv/
 .playwright-cli/
-.playwright-cli/
