@@ -66,7 +66,21 @@ def cmd_doctor(_args):
         print("Run: tollgate init")
         return 1
     print(f"Ready. {core.TRUST_FILE} is owned by root all the way up.")
+    if _key_in_ssh_agent():
+        print("WARNING: your approval key is loaded in ssh-agent. Anything running as you can "
+              "sign with it, with no passphrase. Run: ssh-add -d ~/.tollgate/approver_key")
+        return 1
     return 0
+
+
+def _key_in_ssh_agent():
+    if not os.environ.get("SSH_AUTH_SOCK"):
+        return False
+    try:
+        done = subprocess.run(["ssh-add", "-l"], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return core.IDENTITY in done.stdout
 
 
 def cmd_ask(args):
@@ -92,14 +106,17 @@ def cmd_show(args):
 
 
 def cmd_sign(args):
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        print("error: signing needs a real terminal with a person at it. "
+              "An agent's shell has none, so it cannot sign.", file=sys.stderr)
+        return 1
     request = core.load_request(args.request)
     data = core.payload(request)
     print("You are about to approve this:\n")
     print(_human_view(request))
-    if not args.yes:
-        if input("\nSign it? [y/N] ").strip().lower() != "y":
-            print("Not signed.")
-            return 1
+    if input("\nSign it? [y/N] ").strip().lower() != "y":
+        print("Not signed.")
+        return 1
     key = os.path.expanduser(args.key)
     out = args.request + ".sig"
     if os.path.exists(out):
@@ -171,7 +188,6 @@ def build_parser():
     p = sub.add_parser("sign", help="human: read a request, then sign it with your key")
     p.add_argument("request")
     p.add_argument("--key", default=os.path.join(HOME_DIR, "approver_key"))
-    p.add_argument("--yes", action="store_true", help="skip the question (for scripts you trust)")
     p.set_defaults(run=cmd_sign)
 
     p = sub.add_parser("verify", help="check one request and signature")

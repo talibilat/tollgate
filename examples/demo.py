@@ -103,11 +103,20 @@ def main(out_path):
           "The person sees what, where and why, and signs with a key the agent cannot use. The same command now runs.")
     request, path = approvals.ask(project, risky, "Force push rewrites shared history")
     say("cmd", "$ tollgate sign " + os.path.relpath(path, project))
-    buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        cli.main(["sign", path, "--key", human_key, "--yes"])
-    for line in buf.getvalue().splitlines():
-        say("out", line.replace(tmp, "…"))
+    # A real `tollgate sign` needs a terminal. The demo has none, so it does the same steps by hand.
+    say("out", "You are about to approve this:")
+    say("out", "")
+    for line in cli._human_view(request).replace(tmp, "…").splitlines():
+        say("out", line)
+    say("out", "")
+    say("out", "Sign it? [y/N] y")
+    scratch = path + ".payload"
+    with open(scratch, "wb") as handle:
+        handle.write(core.payload(request))
+    sh("-Y", "sign", "-f", human_key, "-n", core.NAMESPACE, scratch)
+    os.replace(scratch + ".sig", path + ".sig")
+    os.remove(scratch)
+    say("out", "Signed. Wrote .tollgate/approvals/" + os.path.basename(path) + ".sig")
     agent_runs(risky)
 
     scene("5. The approval covers that exact command only",

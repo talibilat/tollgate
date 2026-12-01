@@ -76,3 +76,55 @@ class HookTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SelfApprovalTests(unittest.TestCase):
+    def setUp(self):
+        self.box = Sandbox()
+        self.addCleanup(self.box.close)
+
+    def blocked(self, command):
+        return hook.evaluate(event(command, self.box.project))[0] == 2
+
+    def test_agent_cannot_run_sign_even_with_an_approval_for_it(self):
+        for command in ("tollgate sign .tollgate/approvals/x.json",
+                        "ssh-keygen -Y sign -f k -n tollgate p.txt",
+                        "cat ~/.tollgate/approver_key",
+                        "ssh-add ~/.tollgate/approver_key",
+                        "sudo cp x /etc/tollgate/allowed_signers",
+                        "echo approved > .tollgate/approvals/a.json.sig"):
+            self.assertTrue(self.blocked(command), command)
+            request, path = approvals.ask(self.box.project, command, "try")  # a signed one must not help
+            self.box.sign(request, path + ".sig")
+            self.assertTrue(self.blocked(command), command)
+
+    def test_agent_can_ask_for_a_command_that_matches_a_rule(self):
+        self.assertFalse(self.blocked("tollgate ask 'git push --force origin main'"))
+        self.assertFalse(self.blocked("tollgate ask --reason 'why' 'DROP TABLE users'"))
+
+    def test_ask_cannot_smuggle_a_second_command(self):
+        for command in ("tollgate ask 'x'; rm -rf /",
+                        "tollgate ask \"$(rm -rf /)\"",
+                        "tollgate ask 'x' && sudo ls"):
+            self.assertTrue(self.blocked(command), command)
+
+    def test_file_tools_cannot_edit_the_gate(self):
+        for path in (".claude/settings.json", ".tollgate/policy.json",
+                     ".tollgate/approvals/a.json.sig", "/etc/tollgate/allowed_signers"):
+            full = os.path.join(self.box.project, path) if not path.startswith("/") else path
+            code, _ = hook.evaluate({"tool_name": "Write", "tool_input": {"file_path": full}})
+            self.assertEqual(code, 2, path)
+
+    def test_file_tools_may_edit_normal_files(self):
+        full = os.path.join(self.box.project, "src", "app.py")
+        self.assertEqual(hook.evaluate({"tool_name": "Edit", "tool_input": {"file_path": full}})[0], 0)
+
+
+class SignNeedsATerminalTests(unittest.TestCase):
+    def test_sign_refuses_without_a_terminal(self):
+        from tollgate import cli
+        box = Sandbox()
+        self.addCleanup(box.close)
+        request, path = approvals.ask(box.project, "git push --force x", "test")
+        self.assertEqual(cli.main(["sign", path, "--key", box.key]), 1)
+        self.assertFalse(os.path.exists(path + ".sig"))

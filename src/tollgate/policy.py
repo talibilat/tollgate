@@ -2,7 +2,7 @@
 
 Most commands pass. A rule marks only the risky ones. A rule is a shell-style
 pattern matched against the whole command, or against any single piece of a
-command joined with &&, ||, ; or a pipe, so `ls && git push --force` still matches.
+command joined with &&, ||, ;, a pipe or inside $( ) and backticks, so `ls && git push --force` still matches.
 """
 import fnmatch
 import json
@@ -11,6 +11,26 @@ import re
 
 ALLOW = "allow"
 APPROVE = "approve"
+DENY = "deny"
+
+# Never allowed, even with a signature. These are the ways an agent could approve
+# itself or loosen the gate. A project policy cannot remove them.
+DENY_RULES = [
+    {"match": "*tollgate sign*", "reason": "Only a human signs, in their own terminal"},
+    {"match": "*ssh-keygen*-Y*sign*", "reason": "Signing is for the human's key only"},
+    {"match": "*approver_key*", "reason": "The approval key is off limits"},
+    {"match": "*ssh-add*", "reason": "Loading the approval key into an agent lets anything sign"},
+    {"match": "*/etc/tollgate*", "reason": "The trust file is root-owned and off limits"},
+    {"match": "*managed-settings*", "reason": "The hook settings are off limits"},
+    {"match": "*.claude/settings*", "reason": "Editing these could remove the hook"},
+    {"match": "*.tollgate/policy*", "reason": "Editing the policy could widen what passes"},
+    {"match": "*.tollgate/approvals/*.sig*", "reason": "Signature files come from a human only"},
+]
+
+# File tools (Write, Edit) may not touch these.
+PROTECTED_PATHS = ("*/.claude/settings*", "*/.tollgate/policy*", "*/.tollgate/approvals/*",
+                   "*/.tollgate/approver_key*", "*/.tollgate/allowed_signers", "/etc/tollgate/*")
+FILE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 
 # Used when the project has no .tollgate/policy.json.
 DEFAULT_RULES = [
@@ -38,7 +58,12 @@ DEFAULT_RULES = [
     {"match": "aws * delete*", "reason": "Deletes cloud resources"},
 ]
 
-_SPLIT = re.compile(r"\s*(?:&&|\|\||;|\||\n)\s*")
+# `tollgate ask 'cmd'` is always allowed, so the agent can request approval for a
+# command that itself matches a rule. Only one plain quoted argument qualifies:
+# no shell can expand or chain anything inside single quotes.
+_ASK = re.compile(r"^tollgate ask (--reason '[^']*' |--ttl [0-9]+ )*'[^']*'$")
+
+_SPLIT = re.compile(r"\s*(?:&&|\|\||;|\||\n|\$\(|\)|`)\s*")
 
 
 def pieces(command):
@@ -70,8 +95,19 @@ def load_rules(directory):
     return rules
 
 
+def protected_path(path):
+    """True when a file tool must not write this path."""
+    path = os.path.abspath(path)
+    return any(fnmatch.fnmatchcase(path, pattern) for pattern in PROTECTED_PATHS)
+
+
 def decide(command, rules):
-    """Return (ALLOW, None) or (APPROVE, reason)."""
+    """Return (DENY, reason), (APPROVE, reason) or (ALLOW, None)."""
+    for rule in DENY_RULES:
+        if fnmatch.fnmatchcase(command, rule["match"]):
+            return DENY, rule["reason"]
+    if _ASK.match(command.strip()):
+        return ALLOW, None
     for rule in rules:
         pattern = rule["match"]
         for piece in pieces(command):

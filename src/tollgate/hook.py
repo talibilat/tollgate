@@ -17,7 +17,13 @@ from . import approvals, policy
 
 def evaluate(event, default_project=None):
     """Return (exit_code, message) for one hook event."""
-    if event.get("tool_name") != "Bash":
+    tool = event.get("tool_name")
+    if tool in policy.FILE_TOOLS:
+        target = (event.get("tool_input") or {}).get("file_path") or (event.get("tool_input") or {}).get("notebook_path")
+        if isinstance(target, str) and policy.protected_path(target):
+            return 2, f"tollgate: blocked. {target} controls the gate and only a human may edit it."
+        return 0, ""
+    if tool != "Bash":
         return 0, ""
     command = (event.get("tool_input") or {}).get("command")
     if not isinstance(command, str) or not command.strip():
@@ -30,6 +36,9 @@ def evaluate(event, default_project=None):
     verdict, reason = policy.decide(command, rules)
     if verdict == policy.ALLOW:
         return 0, ""
+    if verdict == policy.DENY:
+        return 2, (f"tollgate: blocked. {reason}.\n"
+                   "No approval can unlock this. Do not try another way around it.")
     if approvals.find_valid(project, command):
         return 0, ""
     ask = f"tollgate ask {shlex.quote(command)}"

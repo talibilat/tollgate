@@ -77,7 +77,7 @@ Copy [examples/claude-settings.json](examples/claude-settings.json) into your pr
 {
   "hooks": {
     "PreToolUse": [
-      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "tollgate hook" }] }
+      { "matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit", "hooks": [{ "type": "command", "command": "tollgate hook" }] }
     ]
   }
 }
@@ -138,6 +138,24 @@ A rule is a shell-style pattern. It is checked against the whole command and eac
 | `tollgate hook` | Claude Code | Runs before each Bash call |
 
 It is not only for shell commands. In Python, `core.new_request(key, stage, context, reason)` and `core.verify(request, sig_path)` take any JSON, so you can gate a release, a merge or a waiver.
+
+## Keeping the agent out of your approval
+
+The agent could try to sign for itself. Five layers stop it:
+
+```mermaid
+flowchart TD
+    A[Agent wants to approve itself] --> B["tollgate sign needs a real terminal<br/>(an agent's shell has none)"]
+    A --> C["Hook denies: tollgate sign, ssh-keygen -Y sign,<br/>ssh-add, the key file, /etc/tollgate, .claude/settings"]
+    A --> D["File tools cannot edit settings,<br/>policy or signature files"]
+    A --> E["Key has a passphrase the agent does not know"]
+    A --> F["Fake signatures fail against the root-owned trust file"]
+```
+
+Those deny rules cannot be unlocked by any approval. Two things to do yourself:
+
+- Never `ssh-add` the approval key. A key in ssh-agent signs without a passphrase. `tollgate doctor` warns if it finds one.
+- For the strongest setup, run the agent as a different user or in a container, so it cannot read your key or your terminal at all.
 
 ## Limits
 
