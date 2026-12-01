@@ -4,7 +4,7 @@ Keep AI agents in check on risky actions. A human signs. The agent cannot.
 
 Most of what an agent does should just run. A few things should not: a force push, a database drop, a production deploy, a recursive delete. tollgate stops only those. The agent has to ask, a person reads the request and signs it with a key the agent cannot use, and the command runs once the signature checks out.
 
-- Nothing to install but Python 3.9+ and `ssh-keygen` (already on macOS and Linux). No packages, no server, no account.
+- Nothing to install but Python 3.10+ and `ssh-keygen` (already on macOS and Linux). No packages, no server, no account.
 - Works today as a [Claude Code](https://claude.com/claude-code) hook. The core is a plain library and command line, so you can call it from any agent or script.
 - Approvals are signatures, not chat messages. The agent can write a request but cannot sign one.
 

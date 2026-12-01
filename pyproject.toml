@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Keep AI agents in check on risky actions. A human signs; the agent cannot."
 readme = "README.md"
 license = { text = "MIT" }
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 dependencies = []
 keywords = ["ai-agents", "approval", "human-in-the-loop", "claude-code", "safety"]
 
