@@ -1,0 +1,8 @@
+{
+  "extend_defaults": true,
+  "rules": [
+    { "match": "make deploy*", "reason": "Deploys to production" },
+    { "match": "psql *prod*", "reason": "Touches the production database" },
+    { "match": "git push origin main*", "reason": "Pushes straight to main" }
+  ]
+}
