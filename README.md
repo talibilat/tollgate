@@ -1,108 +1,152 @@
 # tollgate
 
-Keep AI agents in check on risky actions. A human signs. The agent cannot.
+Let an AI agent work freely, but make it ask a human before the risky things. A person signs. The agent cannot.
 
-Most of what an agent does should just run. A few things should not: a force push, a database drop, a production deploy, a recursive delete. tollgate stops only those. The agent has to ask, a person reads the request and signs it with a key the agent cannot use, and the command runs once the signature checks out.
+![tollgate demo](docs/demo.gif)
 
-- Nothing to install but Python 3.10+ and `ssh-keygen` (already on macOS and Linux). No packages, no server, no account.
-- Works today as a [Claude Code](https://claude.com/claude-code) hook. The core is a plain library and command line, so you can call it from any agent or script.
-- Approvals are signatures, not chat messages. The agent can write a request but cannot sign one.
+## What it does
 
-## How it keeps the agent in check
+Most commands run untouched. Only the ones you mark as risky (force push, `rm -rf`, `terraform apply`, a database drop) stop and wait for you.
 
-Real output from `examples/demo.py`. Each step below is a test in the suite.
+```mermaid
+flowchart LR
+    A[Agent runs a command] --> B{Risky?}
+    B -- no --> C[Runs]
+    B -- yes --> D{Signed approval<br/>for this exact command?}
+    D -- yes --> C
+    D -- no --> E[Blocked.<br/>Agent must ask you]
+```
 
-**1. Most commands just run.** tollgate only steps in on risky actions.
+Why the agent cannot cheat:
 
-![Ordinary commands pass](docs/screenshots/01.png)
+```mermaid
+sequenceDiagram
+    participant Agent
+    participant Hook as tollgate hook
+    participant You
+    participant Root as /etc/tollgate<br/>(root-owned)
+    Agent->>Hook: git push --force
+    Hook-->>Agent: Blocked. Ask a human.
+    Agent->>You: tollgate ask (request file)
+    You->>You: Read what, where, why
+    You->>You: Sign with your private key
+    Agent->>Hook: git push --force (again)
+    Hook->>Root: Does the signature match your public key?
+    Root-->>Hook: Yes
+    Hook-->>Agent: Runs
+```
 
-**2. A risky command is stopped.** The hook blocks it and tells the agent to ask a human.
+The agent can write a request. It cannot sign one, because your private key is behind your passphrase. It cannot swap the public key, because only root can change `/etc/tollgate`.
 
-![A force push is blocked](docs/screenshots/02.png)
+## Set up
 
-**3. The agent cannot approve itself.** It signs with its own key, then writes a fake "approved" file. Neither works.
+You need Python 3.10+, `ssh-keygen` (already on macOS and Linux) and `sudo` once.
 
-![Self-approval fails](docs/screenshots/03.png)
-
-**4. A human reads it, then signs.** The person sees what, where and why. The command now runs.
-
-![Human signs](docs/screenshots/04.png)
-
-**5. The approval covers that exact command only.** Change one word and it is blocked again.
-
-![Exact command only](docs/screenshots/05.png)
-
-**6. Approvals expire.** 15 minutes by default, never more than an hour.
-
-![Approvals expire](docs/screenshots/06.png)
-
-## Install
+**1. Install**
 
 ```sh
 pipx install git+https://github.com/talibilat/tollgate
-# or: pip install git+https://github.com/talibilat/tollgate
+# no pipx? pip install git+https://github.com/talibilat/tollgate
 ```
 
-## Set up (once, about two minutes)
+**2. Make your key and trust file**
 
 ```sh
 tollgate init --install
 ```
 
-This makes your approval key (it asks for a passphrase, so choose one), writes your public key into a trust file, and copies that file to `/etc/tollgate/allowed_signers` with `sudo`, so only root can change it. Without `--install` it prints the two `sudo` commands for you to run.
+It asks you to choose a passphrase. Pick one. Then it asks for your Mac or Linux password to copy the public key into `/etc/tollgate`.
+
+**3. Check it**
 
 ```sh
-tollgate doctor     # Ready. /etc/tollgate/allowed_signers is owned by root all the way up.
+tollgate doctor
 ```
 
-Then add the hook to Claude Code. Copy [examples/claude-settings.json](examples/claude-settings.json) into `.claude/settings.json`. For real protection put it in the root-owned managed settings file instead. See [SECURITY.md](SECURITY.md).
+You should see:
 
-## Day to day
+```
+Ready. /etc/tollgate/allowed_signers is owned by root all the way up.
+```
 
-When the agent hits a risky command, it is blocked and told to ask. You run, in your own terminal:
+**4. Turn on the Claude Code hook**
+
+Copy [examples/claude-settings.json](examples/claude-settings.json) into your project's `.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "tollgate hook" }] }
+    ]
+  }
+}
+```
+
+Done. Start Claude Code in that project.
+
+## Use it
+
+Say the agent tries `git push --force origin main`. It is blocked and told to ask. In your own terminal:
 
 ```sh
-tollgate ask 'git push --force origin main'     # writes the request (the agent can do this too)
-tollgate sign .tollgate/approvals/<file>.json   # shows what, where, why. You type y, then your passphrase
+tollgate ask 'git push --force origin main'
+tollgate sign .tollgate/approvals/<the file it printed>.json
 ```
 
-Tell the agent to try again. It runs.
+`sign` shows you this, and waits for `y` and your passphrase:
 
-## Choose what counts as risky
+```
+You are about to approve this:
 
-With no policy file, tollgate uses a built-in list: `rm -rf`, force push, `git reset --hard`, `sudo`, `curl | sh`, `DROP TABLE`, `terraform apply`, `kubectl delete`, package publish, PR merge and a few more. Everything else passes.
+  What:    git push --force origin main
+  Where:   /home/you/shop-api
+  Why:     Force push rewrites shared history
+  Expires: 900 seconds from now
+```
 
-To use your own, add `.tollgate/policy.json` to the project. See [examples/policy.json](examples/policy.json).
+Tell the agent to try again. It runs once, for that command in that folder, for the next 15 minutes.
+
+## Choose what is risky
+
+With no policy file, a built-in list applies: `rm -rf`, force push, `git reset --hard`, `sudo`, `curl | sh`, `DROP TABLE`, `terraform apply`, `kubectl delete`, `npm publish`, `gh pr merge`.
+
+To add your own, create `.tollgate/policy.json`:
 
 ```json
 {
   "extend_defaults": true,
   "rules": [
-    { "match": "make deploy*", "reason": "Deploys to production" }
+    { "match": "make deploy*", "reason": "Deploys to production" },
+    { "match": "psql *prod*",  "reason": "Touches the production database" }
   ]
 }
 ```
 
-A rule is a shell-style pattern. It is matched against the whole command and against each piece joined by `&&`, `||`, `;` or a pipe, so `ls && git push --force` is caught.
+A rule is a shell-style pattern. It is checked against the whole command and each piece joined by `&&`, `||`, `;` or a pipe, so `ls && git push --force` is caught. Drop `extend_defaults` to use only your rules.
 
 ## Commands
 
 | Command | Who | What it does |
 |---|---|---|
-| `tollgate init` | human | Make a key and install the root-owned trust file |
-| `tollgate doctor` | human | Check the setup |
-| `tollgate ask <command>` | agent | Write a request for one exact command |
-| `tollgate show <request>` | human | Print a request and the exact bytes to sign |
-| `tollgate sign <request>` | human | Show what, where and why, then sign |
-| `tollgate verify <request> <sig>` | either | Say `approved` or `not approved` |
-| `tollgate check <command>` | either | Say whether a command passes, needs approval, or has it |
-| `tollgate hook` | Claude Code | PreToolUse hook. Reads the tool call on standard input |
+| `tollgate init` | you | Make a key, install the trust file |
+| `tollgate doctor` | you | Check the setup |
+| `tollgate ask '<command>'` | agent or you | Write a request for one command |
+| `tollgate sign <file>` | you | Read the request, then sign it |
+| `tollgate check '<command>'` | anyone | `allow`, `approved`, or `needs approval` |
+| `tollgate verify <file> <sig>` | anyone | `approved` or `not approved` |
+| `tollgate hook` | Claude Code | Runs before each Bash call |
 
-Use it for other decisions too. `core.new_request(key, stage, context, reason)` and `core.verify(request, signature_path)` take any JSON context, such as a merge, a release or a waiver of a failed check.
+It is not only for shell commands. In Python, `core.new_request(key, stage, context, reason)` and `core.verify(request, sig_path)` take any JSON, so you can gate a release, a merge or a waiver.
 
 ## Limits
 
-tollgate is a seat belt, not a sandbox. Read [SECURITY.md](SECURITY.md) for what it stops and what it does not. The short version: remove the hook and the gate is gone, so protect the settings file. Use a passphrase on your key. Do not give the agent passwordless `sudo`.
+This is a seat belt, not a sandbox. Two things matter most:
+
+- Keep the hook in Claude Code's root-owned managed settings, or an agent that can edit `.claude/settings.json` can delete it.
+- Keep a passphrase on your key and do not give the agent passwordless `sudo`.
+
+Full list in [SECURITY.md](SECURITY.md). Step-by-step screenshots of the demo are in [docs/screenshots](docs/screenshots).
 
 ## Develop
 
@@ -110,7 +154,7 @@ tollgate is a seat belt, not a sandbox. Read [SECURITY.md](SECURITY.md) for what
 PYTHONPATH=src:tests python3 -m unittest discover -s tests
 ```
 
-The tests make throwaway keys and folders and never touch `/etc`. To rebuild the screenshots: run `examples/demo.py`, then `examples/render_scenes.py`, then screenshot each page.
+Tests use throwaway keys and never touch `/etc`.
 
 ## Licence
 
