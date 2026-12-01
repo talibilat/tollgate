@@ -22,7 +22,7 @@ def sh(*args):
 
 
 def main(out_path):
-    tmp = tempfile.mkdtemp()
+    tmp = tempfile.mkdtemp(dir=os.path.expanduser("~"))  # /tmp is world-writable, so tollgate rejects it
     tmp = os.path.realpath(tmp)
     os.chmod(tmp, 0o755)
     trust_dir = os.path.join(tmp, "trust")

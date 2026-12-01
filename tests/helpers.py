@@ -8,7 +8,8 @@ from tollgate import core
 
 class Sandbox:
     def __init__(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        # Under home, not /tmp: the real rule rejects any world-writable folder on the path.
+        self.tmp = tempfile.TemporaryDirectory(dir=os.path.expanduser("~"))
         self.root = os.path.realpath(self.tmp.name)
         os.chmod(self.root, 0o755)
         self.trust_dir = os.path.join(self.root, "trust")
